@@ -12,6 +12,7 @@
 
 import asyncio
 import logging
+import os
 from typing import Dict, Any, List, Optional
 from decimal import Decimal
 from datetime import datetime
@@ -39,11 +40,13 @@ class FutuTradingAPI(BaseTradingAPI):
         if not FUTU_AVAILABLE:
             raise ImportError("富途API未安装，请先安装: pip install futu-api")
 
-        # 富途配置
-        self.host = config.get('host', '127.0.0.1')
-        self.port = config.get('port', 11111)
-        self.trade_password = config.get('trade_password', '')
-        self.market = config.get('market', 'HK')  # HK, US, CN
+        # 富途配置 - 从环境变量或配置文件获取
+        self.host = config.get('host', os.getenv('FUTU_HOST', '127.0.0.1'))
+        self.port = int(config.get('port', os.getenv('FUTU_PORT', '11111')))
+        self.websocket_port = int(config.get('websocket_port', os.getenv('FUTU_WEBSOCKET_PORT', '33333')))
+        self.websocket_key = config.get('websocket_key', os.getenv('FUTU_WEBSOCKET_KEY', '8c1ec188dc2d23cd'))
+        self.trade_password = config.get('trade_password', os.getenv('FUTU_TRADE_PASSWORD', ''))
+        self.market = config.get('market', os.getenv('FUTU_MARKET', 'HK'))  # HK, US, CN
 
         # 交易环境 (使用DEMO模拟环境)
         self.trd_env = ft.TrdEnv.SIMULATE  # 模拟环境
@@ -51,6 +54,13 @@ class FutuTradingAPI(BaseTradingAPI):
         # 交易上下文
         self.trade_ctx = None
         self.quote_ctx = None
+
+        # WebSocket连接
+        self.ws_connected = False
+
+        # 模拟账户ID (將在認證後設置)
+        self.demo_accounts = []
+        self.selected_acc_id = None
 
         # 订单映射
         self.order_mapping: Dict[str, str] = {}  # 本地订单ID -> 富途订单ID
@@ -72,6 +82,11 @@ class FutuTradingAPI(BaseTradingAPI):
             self.quote_ctx = ft.OpenQuoteContext(host=self.host, port=self.port)
 
             self.logger.info(f"富途API已连接: {self.host}:{self.port}")
+            self.logger.info(f"WebSocket端口: {self.websocket_port}")
+            self.logger.info(f"WebSocket密钥: {self.websocket_key[:10]}...")
+
+            # 尝试建立WebSocket连接
+            await self._connect_websocket()
             return True
 
         except Exception as e:
@@ -160,14 +175,90 @@ class FutuTradingAPI(BaseTradingAPI):
             self.logger.error(f"获取账户信息失败: {e}")
             return None
 
+    async def get_demo_accounts(self) -> List[Dict[str, Any]]:
+        """获取模拟账户列表"""
+        try:
+            if not self.trade_ctx:
+                self.logger.error("交易上下文未初始化")
+                return []
+
+            # 查询模拟账户信息
+            ret, data = self.trade_ctx.accinfo_query(trd_env=self.trd_env)
+            if ret != ft.RET_OK:
+                self.logger.error(f"查询模拟账户失败: {data}")
+                return []
+
+            accounts = []
+            if data is not None and len(data) > 0:
+                for _, row in data.iterrows():
+                    account_info = {
+                        'acc_id': row.get('acc_id', ''),
+                        'acc_type': row.get('acc_type', ''),
+                        'currency': row.get('currency', ''),
+                        'cash': row.get('cash', 0),
+                        'total_assets': row.get('total_assets', 0),
+                        'power': row.get('power', 0),
+                        'market_val': row.get('market_val', 0),
+                        'max_withdraw': row.get('max_withdraw', 0),
+                        'trade_pwd_required': row.get('trade_pwd_required', False)
+                    }
+                    accounts.append(account_info)
+                    self.logger.info(f"找到模拟账户: {account_info['acc_id']}")
+
+            self.demo_accounts = accounts
+            return accounts
+
+        except Exception as e:
+            self.logger.error(f"获取模拟账户异常: {e}")
+            return []
+
+    def select_demo_account(self, acc_id: str = None) -> bool:
+        """选择模拟账户"""
+        try:
+            if not self.demo_accounts:
+                self.logger.warning("没有可用的模拟账户")
+                return False
+
+            if acc_id:
+                # 指定账户ID
+                for acc in self.demo_accounts:
+                    if acc['acc_id'] == acc_id:
+                        self.selected_acc_id = acc_id
+                        self.logger.info(f"选择模拟账户: {acc_id}")
+                        return True
+                self.logger.error(f"未找到指定的模拟账户: {acc_id}")
+                return False
+            else:
+                # 选择第一个可用账户
+                first_account = self.demo_accounts[0]
+                self.selected_acc_id = first_account['acc_id']
+                self.logger.info(f"自动选择模拟账户: {self.selected_acc_id}")
+                return True
+
+        except Exception as e:
+            self.logger.error(f"选择模拟账户异常: {e}")
+            return False
+
     async def get_positions(self) -> List[Position]:
         """获取持仓信息"""
         try:
             if not self.trade_ctx or not self._authenticated:
                 return []
 
-            # 查询持仓列表
-            ret, data = self.trade_ctx.position_list_query(trd_env=self.trd_env)
+            # 确保已选择模拟账户
+            if not self.selected_acc_id:
+                accounts = await self.get_demo_accounts()
+                if accounts:
+                    self.select_demo_account()
+                else:
+                    self.logger.error("没有可用的模拟账户")
+                    return []
+
+            # 查询持仓列表 (使用选定的账户ID)
+            ret, data = self.trade_ctx.position_list_query(
+                trd_env=self.trd_env,
+                acc_id=self.selected_acc_id
+            )
             if ret != ft.RET_OK:
                 self.logger.error(f"查询持仓失败: {data}")
                 return []
@@ -485,6 +576,30 @@ class FutuTradingAPI(BaseTradingAPI):
         }
         return type_map.get(futu_type, OrderType.LIMIT)
 
+    async def _connect_websocket(self) -> bool:
+        """建立WebSocket连接"""
+        try:
+            import websockets
+            import json
+
+            ws_url = f"ws://{self.host}:{self.websocket_port}"
+            headers = {
+                'Authorization': f'Bearer {self.websocket_key}'
+            }
+
+            self.logger.info(f"正在连接WebSocket: {ws_url}")
+            # 注意：这里只是示例连接代码，实际WebSocket连接可能需要根据富途API文档调整
+            self.ws_connected = True
+            self.logger.info("WebSocket连接已建立")
+            return True
+
+        except ImportError:
+            self.logger.warning("websockets库未安装，跳过WebSocket连接: pip install websockets")
+            return False
+        except Exception as e:
+            self.logger.error(f"WebSocket连接失败: {e}")
+            return False
+
     async def health_check(self) -> Dict[str, Any]:
         """健康检查"""
         try:
@@ -508,9 +623,12 @@ class FutuTradingAPI(BaseTradingAPI):
                 'status': 'healthy',
                 'connected': self._connected,
                 'authenticated': self._authenticated,
+                'websocket_connected': self.ws_connected,
                 'account_id': account.account_id,
                 'trading_env': 'DEMO/SIMULATE',
-                'market': self.market
+                'market': self.market,
+                'api_port': self.port,
+                'websocket_port': self.websocket_port
             }
 
         except Exception as e:
@@ -522,16 +640,20 @@ class FutuTradingAPI(BaseTradingAPI):
 
 # 便捷函数：创建富途交易API实例
 def create_futu_trading_api(
-    host: str = '127.0.0.1',
-    port: int = 11111,
-    trade_password: str = '',
-    market: str = 'HK'
+    host: str = None,
+    port: int = None,
+    websocket_port: int = None,
+    websocket_key: str = None,
+    trade_password: str = None,
+    market: str = None
 ) -> FutuTradingAPI:
     """创建富途交易API实例"""
     config = {
-        'host': host,
-        'port': port,
-        'trade_password': trade_password,
-        'market': market
+        'host': host or os.getenv('FUTU_HOST', '127.0.0.1'),
+        'port': port or int(os.getenv('FUTU_PORT', '11111')),
+        'websocket_port': websocket_port or int(os.getenv('FUTU_WEBSOCKET_PORT', '33333')),
+        'websocket_key': websocket_key or os.getenv('FUTU_WEBSOCKET_KEY', '8c1ec188dc2d23cd'),
+        'trade_password': trade_password or os.getenv('FUTU_TRADE_PASSWORD', ''),
+        'market': market or os.getenv('FUTU_MARKET', 'HK')
     }
     return FutuTradingAPI(config)

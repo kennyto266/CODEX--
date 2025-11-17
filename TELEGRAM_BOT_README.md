@@ -15,6 +15,11 @@
 - **帮助信息** (`/help`) - 显示所有可用指令
 - **ID信息** (`/id`) - 显示对话ID信息
 
+### 🤖 AI 智能功能
+- **GLM4.6 AI助手** (`/ai`) - 使用GLM4.6模型进行智能问答和分析
+- **Cursor AI** (`/cursor`) - 调用Cursor GPT-5执行复杂任务
+- **消息总结** (`/summary`) - 使用AI总结最近聊天记录
+
 ## 🚀 安装与配置
 
 ### 1. 安装依赖
@@ -33,6 +38,11 @@ export TELEGRAM_BOT_TOKEN="your_telegram_bot_token_here"
 # 可选配置
 export TG_ALLOWED_USER_IDS="123456789,987654321"
 export TG_ALLOWED_CHAT_IDS="-1001234567890"
+
+# AI 功能配置
+export GLM46_API_KEY="3f3a42c3fd2e443bbd0f0825eba93cf2.UZd0cuO7lgt4tGMW"
+export CURSOR_API_KEY="your_cursor_api_key_here"
+export OPENAI_API_KEY="your_openai_api_key_here"
 ```
 
 ### 3. 获取Telegram Bot Token
@@ -57,6 +67,16 @@ export TG_ALLOWED_CHAT_IDS="-1001234567890"
 /optimize 2800.HK - 运行恒生指数ETF策略优化
 /risk 0700.HK - 计算腾讯控股风险评估
 /sentiment 2800.HK - 分析恒生指数ETF市场情绪
+```
+
+### 🤖 AI 智能指令
+```
+/ai <问题> - 使用GLM4.6 AI助手进行智能问答
+/ai 分析0700.HK的投资价值 - 获取AI投资建议
+/ai 解释RSI指标的使用方法 - 获取技术指标解释
+/ai 当前港股市场趋势分析 - 获取市场分析
+/summary - 总结最近聊天记录（需要CURSOR_API_KEY）
+/cursor <任务> - 调用Cursor GPT-5执行复杂任务
 ```
 
 ## 🎯 高计算量策略优化

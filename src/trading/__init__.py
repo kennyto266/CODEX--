@@ -5,7 +5,7 @@
 """
 
 from .base_trading_api import BaseTradingAPI, OrderType, OrderStatus, OrderSide
-from .futu_trading_api import FutuTradingAPI
+from .futu_trading_api import FutuTradingAPI, create_futu_trading_api
 from .broker_apis import (
     InteractiveBrokersAPI,
     TDAmeritradeAPI,
@@ -24,6 +24,7 @@ from .position_manager import PositionManager
 __all__ = [
     "BaseTradingAPI",
     "FutuTradingAPI",
+    "create_futu_trading_api",
     "OrderType",
     "OrderStatus",
     "OrderSide",

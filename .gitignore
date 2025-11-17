@@ -3,6 +3,11 @@
 .env.local
 .env.production
 
+# Database
+*.sqlite
+*.sqlite3
+*.db
+
 # Python
 __pycache__/
 *.py[cod]
